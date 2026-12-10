@@ -32,8 +32,7 @@ targetDependencies += crossSwiftProducts.map { .product(name: $0, package: "Cros
 
 #if os(Windows)
 targetDependencies += [
-    .product(name: "SQLite3", package: "CrossSwiftUI"),
-    .product(name: "CAppKitWindows", package: "CrossSwiftUI")
+    .product(name: "SQLite3", package: "CrossSwiftUI")
 ]
 #endif
 

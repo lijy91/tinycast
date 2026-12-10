@@ -2,7 +2,7 @@ import AppKit
 import CoreAudio
 import Darwin
 #if os(Windows)
-import CAppKitWindows
+import WinSDK
 #endif
 
 struct SystemActionFeedback: Sendable {
@@ -139,7 +139,7 @@ enum SystemActionRunner {
             #endif
         case .emptyTrash:
             #if os(Windows)
-            guard cak_empty_recycle_bin() != 0 else {
+            guard Self.emptyWindowsRecycleBin() else {
                 throw SystemActionFailure(String(localized: "Trash could not be emptied."))
             }
             return SystemActionFeedback(String(localized: "Trash Emptied"))
@@ -364,9 +364,26 @@ enum SystemActionRunner {
         }
     }
 
+    #if os(Windows)
+    private static func emptyWindowsRecycleBin() -> Bool {
+        typealias EmptyFn = @convention(c) (HWND?, UnsafePointer<WCHAR>?, DWORD) -> HRESULT
+        let dll = Array("shell32.dll".utf16) + [0]
+        let mod: HMODULE? = dll.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return nil }
+            return GetModuleHandleW(base) ?? LoadLibraryW(base)
+        }
+        guard let mod,
+            let raw = "SHEmptyRecycleBinW".withCString({ GetProcAddress(mod, $0) })
+        else { return false }
+        let fn = unsafeBitCast(raw, to: EmptyFn.self)
+        let hr = fn(nil, nil, 0x0000_0007)
+        return hr >= 0 || hr == HRESULT(bitPattern: 0x8000_FFFF)
+    }
+    #endif
+
     private static func lockScreen() throws {
         #if os(Windows)
-        guard cak_lock_workstation() != 0 else {
+        guard LockWorkStation() else {
             throw SystemActionFailure(String(localized: "Screen locking is unavailable on this Mac."))
         }
         #else

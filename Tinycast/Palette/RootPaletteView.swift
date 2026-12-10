@@ -333,57 +333,58 @@ struct RootPaletteView: View {
 
         // One header position, so focus survives the swap. See docs/features/palette.md.
         return keyHandlers(
-            stateObservers(
-                Group {
-                    if isCollapsed {
-                        Color.clear
-                    } else {
-                        screen.body(selection: sel, scroll: scroll)
+            lifecycleAndMenuObservers(
+                stateObservers(
+                    Group {
+                        if isCollapsed {
+                            Color.clear
+                        } else {
+                            screen.body(selection: sel, scroll: scroll)
+                        }
                     }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) { header }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !isCollapsed {
-                        bottomBar(
-                            pillLabel: screen.primaryActionTitle, showActionGroup: showActionGroup,
-                            formPrimaryShortcut: screen.hidesSearchField && screen.actsWithoutRows,
-                            primaryActionEnabled: screen.isPrimaryActionEnabled(at: sel),
-                            showActions: screen.hasActions(at: sel))
+                    .safeAreaInset(edge: .top, spacing: 0) { header }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if !isCollapsed {
+                            bottomBar(
+                                pillLabel: screen.primaryActionTitle, showActionGroup: showActionGroup,
+                                formPrimaryShortcut: screen.hidesSearchField && screen.actsWithoutRows,
+                                primaryActionEnabled: screen.isPrimaryActionEnabled(at: sel),
+                                showActions: screen.hasActions(at: sel))
+                        }
                     }
-                }
-                // No title bar, so this thin top margin is the only place left to grab the panel.
-                .overlay(alignment: .topLeading) { topDragStrip }
-                // The menu lives in its own window; this only reports the one to hang it from.
-                .background(
-                    WindowReader {
-                        hostWindow = $0
-                        installHeaderArrowHandler(in: $0)
-                    }
-                )
-                // The window's frame is the size source, so the glass and clip stay matched.
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(isCollapsed ? .clear : Theme.Colors.panelScrim)
-                // Square, as rounded glass feathers its edge; the clip alone cuts a crisp corner.
-                .background {
-                    Color.clear.glassEffect(isCollapsed ? .identity : .regular, in: Rectangle())
-                }
-                .overlay {
-                    Theme.Colors.dialogDimming
-                        .opacity(core.isDimmingPaletteForDialog && !isCollapsed ? 1 : 0)
-                        .allowsHitTesting(false)
-                }
-                .animation(
-                    .easeOut(
-                        duration: core.isDimmingPaletteForDialog
-                            ? Theme.Duration.dialogEnter : Theme.Duration.dialogExit),
-                    value: core.isDimmingPaletteForDialog
-                )
-                // Also the window's shape: without it, macOS shadows the default window outline.
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: isCollapsed ? 0 : metrics.radius.panel, style: .continuous
+                    // No title bar, so this thin top margin is the only place left to grab the panel.
+                    .overlay(alignment: .topLeading) { topDragStrip }
+                    // The menu lives in its own window; this only reports the one to hang it from.
+                    .background(
+                        WindowReader {
+                            hostWindow = $0
+                            installHeaderArrowHandler(in: $0)
+                        }
                     )
-                    .inset(by: -renderingOutset))),
+                    // The window's frame is the size source, so the glass and clip stay matched.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(isCollapsed ? .clear : Theme.Colors.panelScrim)
+                    // Square, as rounded glass feathers its edge; the clip alone cuts a crisp corner.
+                    .background {
+                        Color.clear.glassEffect(isCollapsed ? .identity : .regular, in: Rectangle())
+                    }
+                    .overlay {
+                        Theme.Colors.dialogDimming
+                            .opacity(core.isDimmingPaletteForDialog && !isCollapsed ? 1 : 0)
+                            .allowsHitTesting(false)
+                    }
+                    .animation(
+                        .easeOut(
+                            duration: core.isDimmingPaletteForDialog
+                                ? Theme.Duration.dialogEnter : Theme.Duration.dialogExit),
+                        value: core.isDimmingPaletteForDialog
+                    )
+                    // Also the window's shape: without it, macOS shadows the default window outline.
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: isCollapsed ? 0 : metrics.radius.panel, style: .continuous
+                        )
+                        .inset(by: -renderingOutset)))),
             selection: sel
         )
         .padding(renderingOutset)
@@ -492,6 +493,12 @@ struct RootPaletteView: View {
                     Task { await extensions.stop() }
                 }
             }
+    }
+
+    /// Split from `stateObservers` so Swift 6.3 type-checks the chain within budget.
+    @ViewBuilder
+    private func lifecycleAndMenuObservers(_ content: some View) -> some View {
+        content
             // `prepare` may change nothing else, so this still lands the list as freshly opened.
             .onChange(of: vm.resetToken) {
                 if menuOpen { closeMenus() }

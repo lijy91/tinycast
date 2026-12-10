@@ -1,6 +1,6 @@
 import AppKit
 #if os(Windows)
-import CAppKitWindows
+import WinSDK
 #endif
 
 struct AppEntry: Identifiable, Hashable, Sendable {
@@ -693,11 +693,12 @@ final class AppIndex {
     #if os(Windows)
     nonisolated private static func scanWindowsStartMenu(scopes: [String]) -> [AppEntry] {
         var dirs: [String] = []
-        if let raw = cak_known_start_menu_dirs_newline() {
-            let text = String(cString: raw)
-            cak_free(raw)
-            dirs.append(
-                contentsOf: text.split(whereSeparator: \.isNewline).map(String.init))
+        let env = ProcessInfo.processInfo.environment
+        for root in [env["ProgramData"], env["APPDATA"]].compactMap({ $0 }) {
+            let candidate = root + "\\Microsoft\\Windows\\Start Menu\\Programs"
+            if FileManager.default.fileExists(atPath: candidate), !dirs.contains(candidate) {
+                dirs.append(candidate)
+            }
         }
         for scope in scopes {
             let expanded = SearchScopes.expand(scope)
@@ -720,36 +721,14 @@ final class AppIndex {
                 let baseName = fileURL.deletingPathExtension().lastPathComponent
                 let lowerName = baseName.lowercased()
                 if lowerName.contains("uninstall") || lowerName.hasPrefix("unins0") { continue }
-                var targetPath = fileURL.path
-                if ext == "lnk" {
-                    var tBuf = [CChar](repeating: 0, count: 1024)
-                    var aBuf = [CChar](repeating: 0, count: 512)
-                    var iBuf = [CChar](repeating: 0, count: 1024)
-                    var dBuf = [CChar](repeating: 0, count: 512)
-                    var iconIndex: Int32 = 0
-                    let ok = cak_resolve_lnk(
-                        fileURL.path, &tBuf, 1024, &aBuf, 512, &iBuf, 1024, &iconIndex, &dBuf, 512)
-                    if ok != 0 {
-                        let resolved = String(cString: tBuf)
-                        if !resolved.isEmpty {
-                            let lowerTarget = resolved.lowercased()
-                            if lowerTarget.contains("uninstall") || lowerTarget.hasSuffix(".txt")
-                                || lowerTarget.hasSuffix(".html") || lowerTarget.hasSuffix(".chm")
-                            {
-                                continue
-                            }
-                            targetPath = resolved
-                        }
-                    }
-                }
-                let dedupeKey = targetPath.lowercased()
+                let dedupeKey = "\(lowerName)|\(ext)"
                 guard seenTargets.insert(dedupeKey).inserted else { continue }
                 entries.append(
                     AppEntry(
                         id: fileURL.path,
                         name: baseName,
                         url: fileURL,
-                        bundleID: dedupeKey,
+                        bundleID: fileURL.path.lowercased(),
                         kind: .application,
                         iconStamp: FileIconStamp.value(for: fileURL)))
             }

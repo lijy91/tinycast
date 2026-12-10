@@ -197,8 +197,13 @@ enum ExtensionAsyncProcess {
         }
     }
 
+    private struct Watchdog: @unchecked Sendable {
+        let timer: DispatchSourceTimer
+        func cancel() { timer.cancel() }
+    }
+
     /// Started by `enqueue` and not yet claimed by `wait`, keyed by pid.
-    private static let uncollected = Mutex<[Int32: (child: Child, watchdog: DispatchSourceTimer?)]>([:])
+    private static let uncollected = Mutex<[Int32: (child: Child, watchdog: Watchdog?)]>([:])
 
     /// An app bundle inherits no login shell, so a bare `brew` would otherwise fail.
     static func resolveExecutable(_ command: String) -> URL? {
@@ -225,7 +230,9 @@ enum ExtensionAsyncProcess {
 
     static func enqueue(_ child: Child, timeout: Double?) {
         // Armed at launch: `wait` only starts once streaming output has ended.
-        let watchdog = timeout.flatMap { $0 > 0 ? child.terminationWatchdog(after: $0 / 1000) : nil }
+        let watchdog = timeout.flatMap {
+            $0 > 0 ? Watchdog(timer: child.terminationWatchdog(after: $0 / 1000)) : nil
+        }
         uncollected.withLock { $0[child.task.processIdentifier] = (child, watchdog) }
     }
 
