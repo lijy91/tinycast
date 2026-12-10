@@ -326,6 +326,7 @@ struct RootPaletteView: View {
         let screen = screen
         let count = screen.rows.count
         let sel = selection(count: count)
+        let hidesField = !isCollapsed && screen.hidesSearchField
         // An extension's Form has no rows to count, but ↵ still acts.
         let showActionGroup =
             (count > 0 || screen.actsWithoutRows)
@@ -342,7 +343,9 @@ struct RootPaletteView: View {
                             screen.body(selection: sel, scroll: scroll)
                         }
                     }
-                    .safeAreaInset(edge: .top, spacing: 0) { header }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        header(for: screen, selection: sel, hidesSearchField: hidesField)
+                    }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !isCollapsed {
                             bottomBar(
@@ -384,7 +387,9 @@ struct RootPaletteView: View {
                         RoundedRectangle(
                             cornerRadius: isCollapsed ? 0 : metrics.radius.panel, style: .continuous
                         )
-                        .inset(by: -renderingOutset)))),
+                        .inset(by: -renderingOutset)),
+                    screen: screen),
+                hidesSearchField: hidesField),
             selection: sel
         )
         .padding(renderingOutset)
@@ -392,20 +397,20 @@ struct RootPaletteView: View {
 
     /// The emoji grid's observers, split out so `stateObservers` stays within type-checker reach.
     @ViewBuilder
-    private func emojiObservers(_ content: some View) -> some View {
+    private func emojiObservers(_ content: some View, screen: any PaletteScreen) -> some View {
         content
             .onChange(of: vm.emojiCategoryFilter) { land() }
             .onChange(of: core.pinnedEmoji.revision) { emojiGridChanged() }
             .onChange(of: (screen as? EmojiScreen)?.frequentlyUsed) { old, new in
                 guard let old, let new else { return }
-                (screen as? EmojiScreen)?.frequentlyUsedChanged(from: old, to: new)
+                (self.screen as? EmojiScreen)?.frequentlyUsedChanged(from: old, to: new)
                 emojiGridChanged()
             }
             .onChange(of: vm.emojiGridColumnsOverride) { emojiGridChanged() }
             .onChange(of: settings.emojiGridColumns) { emojiGridChanged() }
             .onChange(of: vm.emojiGridZoomToken) {
                 guard let zoom = vm.emojiGridZoom else { return }
-                (screen as? EmojiScreen)?.zoom(zoom)
+                (self.screen as? EmojiScreen)?.zoom(zoom)
             }
     }
 
@@ -418,12 +423,12 @@ struct RootPaletteView: View {
 
     /// Split from `body` for the same reason `keyHandlers` is: one chain cannot carry them all.
     @ViewBuilder
-    private func stateObservers(_ content: some View) -> some View {
-        emojiObservers(content)
+    private func stateObservers(_ content: some View, screen: any PaletteScreen) -> some View {
+        emojiObservers(content, screen: screen)
             // Every show bumps focusToken so the search field refocuses.
             .onChange(of: vm.focusToken) {
                 resetCompactSelection()
-                searchFocused = !screen.hidesSearchField
+                searchFocused = !self.screen.hidesSearchField
             }
             .onChange(of: vm.isVisible) { resetCompactSelection() }
             .onChange(of: vm.isComposing) {
@@ -468,7 +473,7 @@ struct RootPaletteView: View {
                 vm.emojiGridColumnsOverride = nil
                 if menuOpen { closeMenus() }
                 land(restoringSelection: true)
-                searchFocused = !screen.hidesSearchField
+                searchFocused = !self.screen.hidesSearchField
                 if vm.mode != .uninstall { uninstall.cancel() }
                 // Entering with no query is the blank screen's own request for recents.
                 if vm.mode == .fileSearch {
@@ -497,7 +502,7 @@ struct RootPaletteView: View {
 
     /// Split from `stateObservers` so Swift 6.3 type-checks the chain within budget.
     @ViewBuilder
-    private func lifecycleAndMenuObservers(_ content: some View) -> some View {
+    private func lifecycleAndMenuObservers(_ content: some View, hidesSearchField: Bool) -> some View {
         content
             // `prepare` may change nothing else, so this still lands the list as freshly opened.
             .onChange(of: vm.resetToken) {
@@ -740,8 +745,10 @@ struct RootPaletteView: View {
         if hidden { vm.query = "" }
     }
 
-    private var header: some View {
-        headerBar
+    private func header(
+        for screen: any PaletteScreen, selection: Int, hidesSearchField: Bool
+    ) -> some View {
+        headerBar(for: screen, selection: selection, hidesSearchField: hidesSearchField)
             // The field stops where the capsule will, so it never runs under a button.
             .frame(width: compactCapsuleWidth)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -797,8 +804,11 @@ struct RootPaletteView: View {
             .capsuleWidth(revealed: true)
     }
 
-    private var headerBar: some View {
-        HStack(alignment: .center, spacing: 0) {
+    private func headerBar(
+        for screen: any PaletteScreen, selection: Int, hidesSearchField: Bool
+    ) -> some View {
+        let accessory = headerAccessory(for: screen, selection: selection)
+        return HStack(alignment: .center, spacing: 0) {
             // Matches the list rows and section headers' own indent below.
             headerGutter(width: metrics.spacing.md * 2)
             // Every sub-screen leaves the same way, so the slot reads the same on all of them.
@@ -815,14 +825,14 @@ struct RootPaletteView: View {
             // slot + xl equals a row's icon + lg, so the query starts where the row titles do.
             headerGutter(width: metrics.spacing.xl)
             // One structural position: a field inside a branch loses first responder when it flips.
-            headerField
+            headerField(accessory: accessory, hidesSearchField: hidesSearchField)
                 .simultaneousGesture(TapGesture().onEnded { resetCompactSelection() })
-            if let accessory = headerAccessory {
+            if let accessory {
                 accessory.view
                 // Given room last: at the default priority it would split it with the field.
                 Spacer(minLength: 0).layoutPriority(-1)
             }
-            if tabOpensChat {
+            if tabOpensChat(accessory: accessory) {
                 headerGutter(width: metrics.spacing.md)
                 quickAITabHint
             }
@@ -872,7 +882,7 @@ struct RootPaletteView: View {
                         action: toggleAIReasoning)
                 }
             }
-            if !isCollapsed, let command = extensionCommandScreen,
+            if !isCollapsed, let command = screen as? ExtensionCommandScreen,
                 let accessory = command.searchAccessory
             {
                 headerGutter(width: metrics.spacing.md)
@@ -901,7 +911,14 @@ struct RootPaletteView: View {
     private var headerAccessory: PaletteHeaderAccessory? {
         guard !isCollapsed else { return nil }
         let screen = screen
-        return screen.headerAccessory(at: selection(in: screen), focus: $argumentFocused)
+        return headerAccessory(for: screen, selection: selection(in: screen))
+    }
+
+    private func headerAccessory(
+        for screen: any PaletteScreen, selection: Int
+    ) -> PaletteHeaderAccessory? {
+        guard !isCollapsed else { return nil }
+        return screen.headerAccessory(at: selection, focus: $argumentFocused)
     }
 
     /// Nothing else advertises Tab, so the launcher says where it goes.
@@ -919,8 +936,8 @@ struct RootPaletteView: View {
     }
 
     /// Resolved through `PaletteTabAction`, so the hint cannot promise the wrong destination.
-    private var tabOpensChat: Bool {
-        guard !isCollapsed, headerAccessory?.fieldNames.isEmpty ?? true else { return false }
+    private func tabOpensChat(accessory: PaletteHeaderAccessory?) -> Bool {
+        guard !isCollapsed, accessory?.fieldNames.isEmpty ?? true else { return false }
         return PaletteTabAction.resolve(
             mode: vm.mode, aiEnabled: settings.aiEnabled,
             clipboardEnabled: settings.clipboardEnabled) == .ask
@@ -929,10 +946,15 @@ struct RootPaletteView: View {
     private var hidesSearchField: Bool { !isCollapsed && screen.hidesSearchField }
 
     /// The field, kept mounted and hidden rather than swapped: a branch would tear its editor down.
-    private var headerField: some View {
-        searchField
+    private func headerField(
+        accessory: PaletteHeaderAccessory?, hidesSearchField: Bool
+    ) -> some View {
+        let prompt = searchPrompt(accessory: accessory)
+        let fieldWidth = hidesSearchField ? nil : accessory.map { searchFieldWidth(for: $0, prompt: prompt) }
+        let fieldFloor = fieldWidth.map { min($0, metrics.size.searchFieldMinWidth) }
+        return searchField(prompt: prompt)
             // A ceiling, not a size, so the row squeezes a long query before the strip overruns.
-            .frame(minWidth: searchFieldFloor, maxWidth: searchFieldWidth)
+            .frame(minWidth: fieldFloor, maxWidth: fieldWidth)
             .opacity(hidesSearchField ? 0 : 1)
             .allowsHitTesting(!hidesSearchField)
             .accessibilityHidden(hidesSearchField)
@@ -942,20 +964,10 @@ struct RootPaletteView: View {
             }
     }
 
-    /// Fixed only where something shares the row: the accessory strip, or a screen's own title.
-    private var searchFieldWidth: CGFloat? {
-        if hidesSearchField { return nil }
-        return headerAccessory.map(searchFieldWidth)
-    }
-
-    private var searchFieldFloor: CGFloat? {
-        searchFieldWidth.map { min($0, metrics.size.searchFieldMinWidth) }
-    }
-
     /// Capped to keep the strip on screen; empty, it measures the prompt so the strip follows it.
-    private func searchFieldWidth(for accessory: PaletteHeaderAccessory) -> CGFloat {
+    private func searchFieldWidth(for accessory: PaletteHeaderAccessory, prompt: String) -> CGFloat {
         let font = metrics.typography.searchFieldNSFont
-        let text = vm.query.isEmpty ? searchPrompt : vm.query
+        let text = vm.query.isEmpty ? prompt : vm.query
         let typed = (text as NSString).size(withAttributes: [.font: font]).width
         let chrome = metrics.size.headerIconSlot + metrics.spacing.md * 3 + metrics.spacing.xl
         let room = metrics.size.panelWidth - accessory.width - chrome
@@ -965,9 +977,9 @@ struct RootPaletteView: View {
             max(room, metrics.size.searchFieldMinWidth))
     }
 
-    private var searchPrompt: String {
+    private func searchPrompt(accessory: PaletteHeaderAccessory?) -> String {
         // Squeezed to the caret, the field has no room for a prompt; beside one it keeps it.
-        if headerAccessory?.placement == .afterQuery, vm.mode != .ai { return "" }
+        if accessory?.placement == .afterQuery, vm.mode != .ai { return "" }
         if vm.mode == .extensionCommand, let placeholder = extensionScreen.searchPlaceholder {
             return placeholder
         }
@@ -975,7 +987,7 @@ struct RootPaletteView: View {
     }
 
     /// The one search field — empty it's a drag handle, and any text hands every press to editing.
-    private var searchField: some View {
+    private func searchField(prompt: String) -> some View {
         @Bindable var vm = vm
         return TextField("", text: $vm.query)
             .textFieldStyle(.plain)
@@ -987,7 +999,7 @@ struct RootPaletteView: View {
             .background(alignment: .leading) {
                 // An IME's marked text leaves `query` empty, so the placeholder would overlap it.
                 if vm.query.isEmpty, !vm.isComposing {
-                    Text(searchPrompt)
+                    Text(prompt)
                         .font(metrics.typography.searchField)
                         .foregroundStyle(Theme.Colors.textTertiary)
                         .lineLimit(1)
@@ -996,7 +1008,7 @@ struct RootPaletteView: View {
                 }
             }
             // The prompt used to carry this; without it the field would be unlabelled.
-            .accessibilityLabel(Text(searchPrompt))
+            .accessibilityLabel(Text(prompt))
             // Never branches on query — that tore down the field editor mid-keystroke once.
             .overlay {
                 if settings.paletteDraggable {

@@ -1,12 +1,30 @@
 import SwiftUI
 
-struct SectionHeader: View {
+struct SectionHeader: View, Equatable {
     @Environment(\.metrics) private var metrics
     let title: String
     /// The first header hugs the top; later ones get spacing above, reading as below.
-    var isFirst = false
-    var configure: (() -> Void)?
-    var configureHelp = String(localized: "Configure…")
+    let isFirst: Bool
+    let configure: (() -> Void)?
+    let configureHelp: String
+    private let hasConfigure: Bool
+
+    init(
+        title: String, isFirst: Bool = false, configure: (() -> Void)? = nil,
+        configureHelp: String = String(localized: "Configure…")
+    ) {
+        self.title = title
+        self.isFirst = isFirst
+        self.configure = configure
+        self.configureHelp = configureHelp
+        self.hasConfigure = configure != nil
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        !lhs.hasConfigure && !rhs.hasConfigure
+            && lhs.title == rhs.title && lhs.isFirst == rhs.isFirst
+            && lhs.configureHelp == rhs.configureHelp
+    }
 
     var body: some View {
         HStack(spacing: metrics.spacing.sm) {

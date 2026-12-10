@@ -54,7 +54,7 @@ extension FileSearchResult {
     }
 }
 
-struct FileSearchRow: View {
+struct FileSearchRow: View, Equatable {
 
     @Environment(\.metrics) private var metrics
     let result: FileSearchResult
@@ -73,6 +73,11 @@ struct FileSearchRow: View {
         self.showsLocation = showsLocation
         self.slot = slot
         _image = State(initialValue: IconCache.cachedFitted(forFile: result.id))
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.result == rhs.result && lhs.selected == rhs.selected
+            && lhs.showsLocation == rhs.showsLocation && lhs.slot == rhs.slot
     }
 
     private var fill: Color {

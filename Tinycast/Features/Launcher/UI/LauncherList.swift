@@ -70,19 +70,19 @@ struct LauncherList: View {
         /// Its own case, because only this header carries a gear.
         case fallbackHeader(String)
         case card(LeadCard)
-        case app(AppEntry)
-        case favorite(FavoritesStore.Item, index: Int)
-        case file(FileSearchResult, index: Int)
-        case fallback(AppEntry, index: Int)
+        case app(AppEntry, flatIndex: Int)
+        case favorite(FavoritesStore.Item, index: Int, flatIndex: Int)
+        case file(FileSearchResult, index: Int, flatIndex: Int)
+        case fallback(AppEntry, index: Int, flatIndex: Int)
         var id: String {
             switch self {
             case .header(let title): return "header-" + title
             case .fallbackHeader: return "fallback-header"
             case .card(let card): return card.rowID
-            case .app(let app): return app.id
-            case .favorite(let favorite, _): return favorite.id
-            case .file(let result, _): return "file-" + result.id
-            case .fallback(let app, _): return "fallback-" + app.id
+            case .app(let app, _): return app.id
+            case .favorite(let favorite, _, _): return favorite.id
+            case .file(let result, _, _): return "file-" + result.id
+            case .fallback(let app, _, _): return "fallback-" + app.id
             }
         }
     }
@@ -92,22 +92,13 @@ struct LauncherList: View {
         return selectedRowID != nil && selectedRowID == (favorites.first?.id ?? results.first?.id)
     }
 
-    private var fileRows: [Row] {
-        guard let files else { return [] }
-        return [.header(String(localized: "Files"))]
-            + files.results.enumerated().map { Row.file($1, index: $0) }
-    }
-
-    /// Every row the fallback section contributes, always after the results.
-    private var fallbackRows: [Row] {
-        guard let fallbacks else { return [] }
-        return [.fallbackHeader(fallbacks.title)]
-            + fallbacks.entries.enumerated().map { Row.fallback($1, index: $0) }
-    }
-
     private var rows: [Row] {
         var rows: [Row] = []
-        if let card { rows = [.header(card.sectionTitle), .card(card)] }
+        var nextIndex = 0
+        if let card {
+            rows = [.header(card.sectionTitle), .card(card)]
+            nextIndex = 1
+        }
         let meetings = results.prefix(meetingCount)
         let suggestions = results.dropFirst(meetingCount).prefix(suggestionCount)
         let pinnedCount = meetingCount + suggestionCount
@@ -115,24 +106,30 @@ struct LauncherList: View {
         let rest = results.dropFirst(pinnedCount + matchCount)
         var grouped: [AppEntry.Kind: [AppEntry]] = [:]
         for app in rest { grouped[app.kind, default: []].append(app) }
+        func appendApps(_ apps: some Sequence<AppEntry>) {
+            for app in apps {
+                rows.append(.app(app, flatIndex: nextIndex))
+                nextIndex += 1
+            }
+        }
         if !favorites.isEmpty {
             rows.append(.header(String(localized: "Favorites")))
-            rows.append(
-                contentsOf: favorites.enumerated().map {
-                    .favorite($1, index: $0)
-                })
+            for (index, favorite) in favorites.enumerated() {
+                rows.append(.favorite(favorite, index: index, flatIndex: nextIndex))
+                nextIndex += 1
+            }
         }
         if !meetings.isEmpty {
             rows.append(.header(AppEntry.Kind.meeting.descriptor.sectionTitle.resolved()))
-            rows.append(contentsOf: meetings.map { .app($0) })
+            appendApps(meetings)
         }
         if !suggestions.isEmpty {
             rows.append(.header(String(localized: "Suggestions")))
-            rows.append(contentsOf: suggestions.map { .app($0) })
+            appendApps(suggestions)
         }
         if !matches.isEmpty {
             rows.append(.header(String(localized: "Results")))
-            rows.append(contentsOf: matches.map { .app($0) })
+            appendApps(matches)
         }
         // Publication order, so rows match the flat index.
         let kinds: [AppEntry.Kind] = [
@@ -143,14 +140,28 @@ struct LauncherList: View {
         for kind in kinds {
             guard let group = grouped[kind], !group.isEmpty else { continue }
             rows.append(.header(kind.descriptor.sectionTitle.resolved()))
-            rows.append(contentsOf: group.map { .app($0) })
+            appendApps(group)
         }
         // A missing kind would make every later row activate its neighbour: assert instead.
         assert(
             grouped.keys.allSatisfy(kinds.contains),
             "kind missing from the launcher's section order: "
                 + grouped.keys.filter { !kinds.contains($0) }.map(\.rawValue).joined(separator: ", "))
-        return rows + fileRows + fallbackRows
+        if let files {
+            rows.append(.header(String(localized: "Files")))
+            for (index, result) in files.results.enumerated() {
+                rows.append(.file(result, index: index, flatIndex: nextIndex))
+                nextIndex += 1
+            }
+        }
+        if let fallbacks {
+            rows.append(.fallbackHeader(fallbacks.title))
+            for (index, entry) in fallbacks.entries.enumerated() {
+                rows.append(.fallback(entry, index: index, flatIndex: nextIndex))
+                nextIndex += 1
+            }
+        }
+        return rows
     }
 
     var body: some View {
@@ -166,6 +177,7 @@ struct LauncherList: View {
                                 switch row {
                                 case .header(let title):
                                     SectionHeader(title: title, isFirst: row.id == rows.first?.id)
+                                        .equatable()
                                 case .fallbackHeader(let title):
                                     SectionHeader(
                                         title: title, isFirst: row.id == rows.first?.id,
@@ -178,43 +190,43 @@ struct LauncherList: View {
                                         .onRightClick(perform: onCardActions)
                                         .padding(.bottom, metrics.spacing.xs)
                                         .selectionFrame(cardSelected)
-                                case .app(let app):
+                                case .app(let app, let flatIndex):
                                     AppRow(
                                         app: app,
                                         selected: app.id == selectedRowID,
                                         running: runningApps.isRunning(app),
-                                        slot: nil
+                                        slot: nil,
+                                        flatIndex: flatIndex,
+                                        drag: drag(for: app),
+                                        onActivate: { onActivate(app) },
+                                        onActions: { onActions(app) }
                                     )
-                                    .contentShape(Rectangle())
-                                    .onRowTap(drag: drag(for: app)) { onActivate(app) }
-                                    .onRightClick { onActions(app) }
-                                    .selectionFrame(app.id == selectedRowID)
-                                case .favorite(let favorite, let index):
-                                    favoriteRow(favorite, index: index)
-                                        .contentShape(Rectangle())
-                                        .onRowTap(drag: drag(for: favorite)) { onActivateFavorite(index) }
-                                        .onRightClick { onFavoriteActions(index) }
-                                        .selectionFrame(favorite.id == selectedRowID)
-                                case .file(let result, let index):
-                                    FileSearchRow(
-                                        result: result, selected: row.id == selectedRowID,
-                                        showsLocation: true
+                                    .equatable()
+                                case .favorite(let favorite, let index, let flatIndex):
+                                    favoriteRow(favorite, index: index, flatIndex: flatIndex)
+                                case .file(let result, let index, let flatIndex):
+                                    LauncherFileRow(
+                                        result: result,
+                                        selected: row.id == selectedRowID,
+                                        slot: nil,
+                                        flatIndex: flatIndex,
+                                        drag: result.rowDrag(dropped: onDropped),
+                                        onActivate: { files?.onActivate(index) },
+                                        onActions: { files?.onActions(index) }
                                     )
-                                    .contentShape(Rectangle())
-                                    .onRowTap(drag: result.rowDrag(dropped: onDropped)) {
-                                        files?.onActivate(index)
-                                    }
-                                    .onRightClick { files?.onActions(index) }
-                                    .selectionFrame(row.id == selectedRowID)
-                                case .fallback(let app, let index):
+                                    .equatable()
+                                case .fallback(let app, let index, let flatIndex):
                                     AppRow(
-                                        app: app, selected: row.id == selectedRowID, running: false,
-                                        slot: nil
+                                        app: app,
+                                        selected: row.id == selectedRowID,
+                                        running: false,
+                                        slot: nil,
+                                        flatIndex: flatIndex,
+                                        drag: nil,
+                                        onActivate: { fallbacks?.onActivate(index) },
+                                        onActions: { fallbacks?.onActions(index) }
                                     )
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { fallbacks?.onActivate(index) }
-                                    .onRightClick { fallbacks?.onActions(index) }
-                                    .selectionFrame(row.id == selectedRowID)
+                                    .equatable()
                                 }
                             }
                         }
@@ -235,24 +247,32 @@ struct LauncherList: View {
     }
 
     @ViewBuilder
-    private func favoriteRow(_ favorite: FavoritesStore.Item, index: Int) -> some View {
+    private func favoriteRow(_ favorite: FavoritesStore.Item, index: Int, flatIndex: Int) -> some View {
         let slot = FavoriteSlots.digit(at: index)
         switch favorite {
         case .entry(let entry):
             AppRow(
-                app: entry, selected: favorite.id == selectedRowID,
-                running: runningApps.isRunning(entry), slot: slot)
+                app: entry,
+                selected: favorite.id == selectedRowID,
+                running: runningApps.isRunning(entry),
+                slot: slot,
+                flatIndex: flatIndex,
+                drag: drag(for: entry),
+                onActivate: { onActivateFavorite(index) },
+                onActions: { onFavoriteActions(index) }
+            )
+            .equatable()
         case .file(let file):
-            FileSearchRow(
-                result: file, selected: favorite.id == selectedRowID,
-                showsLocation: true, slot: slot)
-        }
-    }
-
-    private func drag(for favorite: FavoritesStore.Item) -> RowDrag? {
-        switch favorite {
-        case .entry(let entry): drag(for: entry)
-        case .file(let file): file.rowDrag(dropped: onDropped)
+            LauncherFileRow(
+                result: file,
+                selected: favorite.id == selectedRowID,
+                slot: slot,
+                flatIndex: flatIndex,
+                drag: file.rowDrag(dropped: onDropped),
+                onActivate: { onActivateFavorite(index) },
+                onActions: { onFavoriteActions(index) }
+            )
+            .equatable()
         }
     }
 
@@ -282,7 +302,31 @@ private struct LeadCardView: View {
     }
 }
 
-private struct AppRow: View {
+private struct LauncherFileRow: View, Equatable {
+    let result: FileSearchResult
+    let selected: Bool
+    let slot: Character?
+    let flatIndex: Int
+    let drag: RowDrag
+    let onActivate: () -> Void
+    let onActions: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.result == rhs.result && lhs.selected == rhs.selected
+            && lhs.slot == rhs.slot && lhs.flatIndex == rhs.flatIndex
+    }
+
+    var body: some View {
+        FileSearchRow(result: result, selected: selected, showsLocation: true, slot: slot)
+            .equatable()
+            .contentShape(Rectangle())
+            .onRowTap(drag: drag, perform: onActivate)
+            .onRightClick(perform: onActions)
+            .selectionFrame(selected)
+    }
+}
+
+private struct AppRow: View, Equatable {
 
     @Environment(\.metrics) private var metrics
     let app: AppEntry
@@ -290,6 +334,11 @@ private struct AppRow: View {
     let running: Bool
     /// This row's ⌘-digit, or nil for a row no chord launches.
     let slot: Character?
+    let flatIndex: Int
+    private let hasDrag: Bool
+    let drag: RowDrag?
+    let onActivate: () -> Void
+    let onActions: () -> Void
     /// Observed so a hotkey set/cleared in Settings re-renders the row's keycaps immediately.
     @Environment(HotKeyManager.self) private var hotKeys
     /// Observed for the same reason: an alias edit re-renders the row's badge at once.
@@ -297,6 +346,27 @@ private struct AppRow: View {
     /// Observed here rather than up in the list, so a ⌘ press re-renders rows and not the palette.
     @Environment(PaletteState.self) private var palette
     @State private var hovered = false
+
+    init(
+        app: AppEntry, selected: Bool, running: Bool, slot: Character?, flatIndex: Int,
+        drag: RowDrag?, onActivate: @escaping () -> Void, onActions: @escaping () -> Void
+    ) {
+        self.app = app
+        self.selected = selected
+        self.running = running
+        self.slot = slot
+        self.flatIndex = flatIndex
+        self.hasDrag = drag != nil
+        self.drag = drag
+        self.onActivate = onActivate
+        self.onActions = onActions
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.app == rhs.app && lhs.selected == rhs.selected && lhs.running == rhs.running
+            && lhs.slot == rhs.slot && lhs.flatIndex == rhs.flatIndex
+            && lhs.hasDrag == rhs.hasDrag
+    }
 
     /// Selection wins over hover when a row is both; otherwise hover shows its fainter layer.
     private var fill: Color {
@@ -379,5 +449,9 @@ private struct AppRow: View {
                 .fill(fill)
         )
         .armedHover($hovered)
+        .contentShape(Rectangle())
+        .onRowTap(drag: drag, perform: onActivate)
+        .onRightClick(perform: onActions)
+        .selectionFrame(selected)
     }
 }
